@@ -45,7 +45,7 @@ This guide is hosted at **[difflabai.github.io/tuneout](https://difflabai.github
 
 ## Install the Extension
 
-### Chrome
+### Chrome 121 or later
 
 1. Clone this repo or download the `extension/` folder
 2. Open `chrome://extensions/` in Chrome
@@ -53,15 +53,33 @@ This guide is hosted at **[difflabai.github.io/tuneout](https://difflabai.github
 4. Click **Load unpacked** and select the `extension/` folder
 5. Visit Twitter, Reddit, or YouTube — TuneOut replaces the feed automatically
 
-### Firefox
+### Firefox 121 or later
 
 1. Open `about:debugging#/runtime/this-firefox`
 2. Click **Load Temporary Add-on**
 3. Select `extension/manifest.json`
+4. Allow access to the supported sites if Firefox prompts you. Temporary add-ons last until you restart Firefox.
 
-### Optional: AI Briefings
+### Choose your feeds and summaries
 
-Click the TuneOut icon in your toolbar to open settings. Paste an Anthropic or OpenAI API key to get AI-generated briefing summaries instead of raw headlines.
+Use the TuneOut toolbar popup to turn interception on or off for X/Twitter, Reddit and YouTube. Opening a post or video directly leaves it visible. Navigating to the home feed in the same tab opens the briefing. Enter an intention or confirm **Show the feed anyway** to return to the feed.
+
+By default the extension fetches headlines directly from Hacker News, BBC World, NPR and Ars Technica. It stores settings and interception counts in the extension's local browser storage.
+
+AI summaries are optional. Choose a provider in the popup and enter its API key. The extension stores the key locally and sends the provider up to 15 RSS headlines, source names and descriptions per briefing. API usage may incur charges. Your intention stays in the tab. Clear the key to return to headlines only.
+
+### Run browser tests
+
+Use Node.js 22.4 or newer with npm. From the repository root, run
+
+```sh
+cd tests
+npm ci
+npx playwright install chromium firefox
+npm test
+```
+
+The tests install a temporary copy in fresh browser profiles and serve fixture pages, news and AI responses locally. They require no accounts or API keys.
 
 ---
 

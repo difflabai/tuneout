@@ -1,0 +1,10 @@
+{
+  "name": "tuneout-extension-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test extension.test.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}

@@ -1,5 +1,7 @@
-// TuneOut Background Service Worker
+// TuneOut background script (Chrome service worker or Firefox event page)
 // Handles RSS fetching, caching, and optional LLM summarization
+
+const storage = (globalThis.browser ?? chrome).storage.local;
 
 const DEFAULT_FEEDS = [
   { url: 'https://hnrss.org/frontpage?count=10', name: 'Hacker News', category: 'tech' },
@@ -72,12 +74,12 @@ async function fetchFeeds() {
     return feedCache.items;
   }
 
-  const settings = await chrome.storage.local.get(['customFeeds']);
+  const settings = await storage.get(['customFeeds']);
   const feeds = settings.customFeeds || DEFAULT_FEEDS;
 
   const results = await Promise.allSettled(
     feeds.map(async (feed) => {
-      const resp = await fetch(feed.url, { cache: 'no-cache' });
+      const resp = await fetch(feed.url, { cache: 'no-cache', signal: AbortSignal.timeout(10000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const xml = await resp.text();
       return parseRSS(xml, feed.name);
@@ -114,11 +116,11 @@ async function fetchFeeds() {
 
 // Optional LLM summarization
 async function summarizeWithLLM(items) {
-  const settings = await chrome.storage.local.get(['llmApiKey', 'llmProvider']);
-  const apiKey = settings.llmApiKey;
+  if (!items.length) return null;
+  const { llmApiKeys, llmProvider: provider = 'anthropic' } = await storage.get(['llmApiKeys', 'llmProvider']);
+  const apiKey = llmApiKeys?.[provider];
   if (!apiKey) return null;
 
-  const provider = settings.llmProvider || 'anthropic';
   const headlines = items.slice(0, 15).map((item, i) =>
     `${i + 1}. [${item.source}] ${item.title}${item.description ? ' - ' + item.description : ''}`
   ).join('\n');
@@ -129,6 +131,7 @@ async function summarizeWithLLM(items) {
     if (provider === 'anthropic') {
       const resp = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
+        signal: AbortSignal.timeout(20000),
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
@@ -149,6 +152,7 @@ async function summarizeWithLLM(items) {
     if (provider === 'openai') {
       const resp = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
+        signal: AbortSignal.timeout(20000),
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`,
@@ -173,12 +177,12 @@ async function summarizeWithLLM(items) {
 
 // Track stats
 async function incrementStat(site) {
-  const data = await chrome.storage.local.get(['stats']);
+  const data = await storage.get(['stats']);
   const stats = data.stats || { total: 0, sites: {} };
   stats.total++;
   stats.sites[site] = (stats.sites[site] || 0) + 1;
   stats.lastIntercept = new Date().toISOString();
-  await chrome.storage.local.set({ stats });
+  await storage.set({ stats });
 }
 
 // Message handler
@@ -188,20 +192,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       try {
         const items = await fetchFeeds();
         const summary = await summarizeWithLLM(items);
-        incrementStat(msg.site);
+        await incrementStat(msg.site);
         sendResponse({ items, summary, error: null });
       } catch (e) {
         sendResponse({ items: [], summary: null, error: e.message });
       }
     })();
     return true; // async response
-  }
-
-  if (msg.type === 'GET_SETTINGS') {
-    chrome.storage.local.get(['disabledSites', 'llmApiKey', 'llmProvider', 'stats', 'customFeeds'], (data) => {
-      sendResponse(data);
-    });
-    return true;
   }
 
   if (msg.type === 'CHECK_ENABLED') {

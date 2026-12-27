@@ -1,74 +1,53 @@
 // TuneOut Popup Script
 
-document.addEventListener('DOMContentLoaded', () => {
-  const sites = ['twitter', 'reddit', 'youtube'];
+document.addEventListener('DOMContentLoaded', async () => {
+  const storage = (globalThis.browser ?? chrome).storage.local;
+  const data = await storage.get(['disabledSites', 'stats', 'llmApiKeys', 'llmProvider']);
+  const toggles = [...document.querySelectorAll('input[data-site]')];
 
-  // Load settings
-  chrome.storage.local.get(['disabledSites', 'stats', 'llmApiKey', 'llmProvider'], (data) => {
-    const disabled = data.disabledSites || [];
-
-    // Set toggle states
-    for (const site of sites) {
-      const toggle = document.getElementById(`toggle-${site}`);
-      if (toggle) toggle.checked = !disabled.includes(site);
-    }
-
-    // Set stats
-    const stats = data.stats || { total: 0, sites: {} };
-    document.getElementById('stat-total').textContent = stats.total || 0;
-    for (const site of sites) {
-      const el = document.getElementById(`stat-${site}`);
-      if (el) el.textContent = stats.sites?.[site] || 0;
-    }
-
-    // Set API config
-    const provider = data.llmProvider || 'anthropic';
-    document.getElementById('llm-provider').value = provider;
-
-    if (data.llmApiKey) {
-      document.getElementById('llm-api-key').value = data.llmApiKey;
-      document.getElementById('api-status').textContent = 'API key configured. AI briefings enabled.';
-      document.getElementById('api-status').classList.add('connected');
-    }
-  });
-
-  // Toggle handlers
-  for (const site of sites) {
-    const toggle = document.getElementById(`toggle-${site}`);
-    if (!toggle) continue;
+  for (const toggle of toggles) {
+    const site = toggle.dataset.site;
+    toggle.checked = !data.disabledSites?.includes(site);
     toggle.addEventListener('change', () => {
-      chrome.storage.local.get(['disabledSites'], (data) => {
-        let disabled = data.disabledSites || [];
-        if (toggle.checked) {
-          disabled = disabled.filter(s => s !== site);
-        } else {
-          if (!disabled.includes(site)) disabled.push(site);
-        }
-        chrome.storage.local.set({ disabledSites: disabled });
-      });
+      const disabledSites = toggles.filter(input => !input.checked).map(input => input.dataset.site);
+      storage.set({ disabledSites });
     });
+    document.getElementById(`stat-${site}`).textContent = data.stats?.sites?.[site] || 0;
+  }
+  document.getElementById('stat-total').textContent = data.stats?.total || 0;
+
+  // Keep each provider's key separate so switching providers never reuses it.
+  const provider = document.getElementById('llm-provider');
+  const input = document.getElementById('llm-api-key');
+  const status = document.getElementById('api-status');
+  const keys = data.llmApiKeys || {};
+  provider.value = data.llmProvider || 'anthropic';
+
+  function showStatus() {
+    status.classList.toggle('connected', Boolean(input.value.trim()));
+    status.textContent = input.value.trim()
+      ? 'API key configured. AI briefings enabled.'
+      : 'No API key set. Headlines shown without summarization.';
   }
 
-  // API key handler
-  let saveTimeout = null;
-  document.getElementById('llm-api-key').addEventListener('input', (e) => {
-    clearTimeout(saveTimeout);
-    saveTimeout = setTimeout(() => {
-      const key = e.target.value.trim();
-      chrome.storage.local.set({ llmApiKey: key || null });
-      const status = document.getElementById('api-status');
-      if (key) {
-        status.textContent = 'API key saved. AI briefings enabled.';
-        status.classList.add('connected');
-      } else {
-        status.textContent = 'No API key set. Headlines shown without summarization.';
-        status.classList.remove('connected');
-      }
-    }, 500);
+  function displayKey() {
+    input.value = keys[provider.value] || '';
+    showStatus();
+  }
+
+  provider.addEventListener('change', () => {
+    displayKey();
+    storage.set({ llmProvider: provider.value });
   });
 
-  // Provider handler
-  document.getElementById('llm-provider').addEventListener('change', (e) => {
-    chrome.storage.local.set({ llmProvider: e.target.value });
+  input.addEventListener('input', async () => {
+    const name = provider.value;
+    const key = input.value.trim();
+    if (key) keys[name] = key;
+    else delete keys[name];
+    await storage.set({ llmApiKeys: keys });
+    if (provider.value === name && input.value.trim() === key) showStatus();
   });
+
+  displayKey();
 });
