@@ -97,6 +97,11 @@
       transition: all 0.2s;
     }
 
+    .toggle input:focus-visible + .toggle-slider {
+      outline: 2px solid #00d4aa;
+      outline-offset: 2px;
+    }
+
     .toggle input:checked + .toggle-slider {
       background: rgba(0,212,170,0.3);
     }
@@ -206,24 +211,24 @@
     <div class="section-title">Protected Sites</div>
     <div class="site-toggle">
       <label for="toggle-twitter">Twitter / X</label>
-      <div class="toggle">
+      <label class="toggle">
         <input type="checkbox" id="toggle-twitter" data-site="twitter" checked>
         <span class="toggle-slider"></span>
-      </div>
+      </label>
     </div>
     <div class="site-toggle">
       <label for="toggle-reddit">Reddit</label>
-      <div class="toggle">
+      <label class="toggle">
         <input type="checkbox" id="toggle-reddit" data-site="reddit" checked>
         <span class="toggle-slider"></span>
-      </div>
+      </label>
     </div>
     <div class="site-toggle">
       <label for="toggle-youtube">YouTube</label>
-      <div class="toggle">
+      <label class="toggle">
         <input type="checkbox" id="toggle-youtube" data-site="youtube" checked>
         <span class="toggle-slider"></span>
-      </div>
+      </label>
     </div>
   </div>
 
@@ -252,11 +257,11 @@
   <div class="section">
     <div class="section-title">AI Briefing (Optional)</div>
     <div class="api-section">
-      <select class="provider-select" id="llm-provider">
+      <select class="provider-select" id="llm-provider" aria-label="AI provider">
         <option value="anthropic">Anthropic (Claude)</option>
         <option value="openai">OpenAI (GPT)</option>
       </select>
-      <input type="password" class="api-input" id="llm-api-key"
+      <input type="password" class="api-input" id="llm-api-key" aria-label="API key" autocomplete="off"
              placeholder="Paste API key for AI-generated summaries">
       <div class="api-status" id="api-status">No API key set. Headlines shown without summarization.</div>
     </div>

@@ -6,8 +6,8 @@
 
   // Determine which site we're on and if it's a feed page
   function detectSite() {
-    const host = location.hostname.replace('www.', '');
-    const path = location.pathname;
+    const host = location.hostname.replace(/^www\./, '');
+    const path = location.pathname.replace(/\/$/, '') || '/';
 
     if (host === 'twitter.com' || host === 'x.com') {
       // Home feed, For You, Following
@@ -15,76 +15,103 @@
     }
     if (host === 'reddit.com') {
       // Front page, popular, all
-      if (path === '/' || path === '/r/popular' || path === '/r/popular/' ||
-          path === '/r/all' || path === '/r/all/' || path === '/?feed=home') return 'reddit';
+      if (path === '/' || path === '/r/popular' || path === '/r/all') return 'reddit';
     }
     if (host === 'youtube.com') {
-      // Home page only
+      // Home, trending and subscriptions
       if (path === '/' || path === '/feed/trending' || path === '/feed/subscriptions') return 'youtube';
     }
     return null;
   }
 
-  const site = detectSite();
-  if (!site) return;
+  let lastPath;
+  let routeVersion = 0;
+  let overlay = null;
+  let timerInterval = null;
 
-  // Check if extension is enabled for this site
-  chrome.runtime.sendMessage({ type: 'CHECK_ENABLED', site }, (resp) => {
-    if (chrome.runtime.lastError || !resp?.enabled) return;
-    initTuneOut(site);
-  });
+  function closeOverlay() {
+    if (!overlay) return;
+    clearInterval(timerInterval);
+    overlay.remove();
+    overlay = null;
+    document.documentElement.classList.remove('tuneout-open');
+  }
 
-  function initTuneOut(site) {
-    // Wait for DOM
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', () => replaceFeed(site));
-    } else {
+  function syncRoute() {
+    if (location.pathname === lastPath) return;
+    lastPath = location.pathname;
+    const version = ++routeVersion;
+    closeOverlay();
+    const site = detectSite();
+    if (!site) return;
+
+    chrome.runtime.sendMessage({ type: 'CHECK_ENABLED', site }, (resp) => {
+      if (chrome.runtime.lastError || !resp?.enabled) return;
+      // A later navigation (even back to this path) owns the next briefing.
+      if (version !== routeVersion || location.pathname !== lastPath) return;
       replaceFeed(site);
+    });
+  }
+
+  function start() {
+    // Watch every matched document, including posts and videos. History API
+    // changes need not mutate the DOM, so a MutationObserver can miss them.
+    if (window.navigation) {
+      window.navigation.addEventListener('currententrychange', syncRoute);
+    } else {
+      window.addEventListener('popstate', syncRoute);
+      setInterval(syncRoute, 500);
     }
+    chrome.storage.onChanged.addListener((changes, area) => {
+      const change = changes.disabledSites;
+      const site = detectSite();
+      if (area !== 'local' || !change || !site) return;
+      if (!!change.oldValue?.includes(site) === !!change.newValue?.includes(site)) return;
+      lastPath = undefined;
+      syncRoute();
+    });
+    syncRoute();
   }
 
   function replaceFeed(site) {
-    // Create full-page overlay
-    const overlay = document.createElement('div');
-    overlay.id = 'tuneout-overlay';
-    overlay.innerHTML = buildUI(site);
-    document.documentElement.appendChild(overlay);
+    const view = document.createElement('div');
+    view.id = 'tuneout-overlay';
+    view.innerHTML = buildUI(site);
+    overlay = view;
+    document.documentElement.appendChild(view);
+    document.documentElement.classList.add('tuneout-open');
 
-    // Hide original page content
-    document.body.style.overflow = 'hidden';
+    const timer = view.querySelector('#tuneout-timer');
+    let seconds = 0;
+    timerInterval = setInterval(() => {
+      timer.textContent = ++seconds;
+    }, 1000);
 
-    // Fetch briefing
-    chrome.runtime.sendMessage({ type: 'GET_BRIEFING', site }, (resp) => {
-      if (chrome.runtime.lastError) {
-        showError('Could not load briefing. Extension may need to be reloaded.');
-        return;
-      }
-      if (resp?.error) {
-        showError(resp.error);
-        return;
-      }
-      renderBriefing(resp.items, resp.summary);
+    view.querySelector('#tuneout-proceed').addEventListener('click', () => {
+      const message = seconds < 10
+        ? "You've been here less than 10 seconds. Open the feed anyway?"
+        : 'Open the algorithmic feed?';
+      if (confirm(message)) closeOverlay();
     });
 
-    // Wire up event handlers
-    setTimeout(() => {
-      const proceedBtn = document.getElementById('tuneout-proceed');
-      if (proceedBtn) {
-        proceedBtn.addEventListener('click', handleProceed);
-      }
+    const input = view.querySelector('#tuneout-intent');
+    input.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || !input.value.trim()) return;
+      event.preventDefault();
+      showIntentConfirm(view, input.value.trim(), site);
+    });
 
-      const intentInput = document.getElementById('tuneout-intent');
-      if (intentInput) {
-        intentInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            const value = intentInput.value.trim();
-            if (value) {
-              showIntentConfirm(value, site);
-            }
-          }
-        });
+    chrome.runtime.sendMessage({ type: 'GET_BRIEFING', site }, resp => {
+      const error = chrome.runtime.lastError || resp?.error;
+      if (overlay !== view) return;
+      if (error || !resp) {
+        const summary = view.querySelector('#tuneout-summary');
+        summary.classList.add('tuneout-error');
+        summary.textContent = 'Could not load your briefing. Please try again later.';
+        return;
       }
-    }, 0);
+      renderBriefing(view, resp.items, resp.summary);
+    });
   }
 
   function getGreeting() {
@@ -176,111 +203,67 @@
     `;
   }
 
-  function renderBriefing(items, summary) {
-    const summaryEl = document.getElementById('tuneout-summary');
-    const itemsEl = document.getElementById('tuneout-items');
-    if (!summaryEl || !itemsEl) return;
+  function renderBriefing(view, items, summary) {
+    const summaryEl = view.querySelector('#tuneout-summary');
+    const itemsEl = view.querySelector('#tuneout-items');
+    summaryEl.replaceChildren();
 
-    // Show LLM summary if available
+    function addText(parent, tag, text, className = '') {
+      const element = document.createElement(tag);
+      element.className = className;
+      element.textContent = text;
+      parent.appendChild(element);
+    }
+
     if (summary) {
-      const paragraphs = summary.split('\n\n').filter(p => p.trim());
-      summaryEl.innerHTML = paragraphs.map(p =>
-        `<p>${escapeHTML(p.trim())}</p>`
-      ).join('');
+      for (const paragraph of summary.split('\n\n')) {
+        if (paragraph.trim()) addText(summaryEl, 'p', paragraph.trim());
+      }
     } else {
-      summaryEl.innerHTML = '<p class="tuneout-no-summary">Headlines from your RSS sources. Add an API key in settings for AI-generated briefings.</p>';
+      addText(summaryEl, 'p', 'Headlines from your RSS sources.', 'tuneout-no-summary');
     }
 
-    // Show items
-    if (items && items.length > 0) {
-      itemsEl.innerHTML = items.map(item => `
-        <a href="${escapeHTML(item.link)}" class="tuneout-item" target="_blank" rel="noopener">
-          <span class="tuneout-item-source">${escapeHTML(item.source)}</span>
-          <span class="tuneout-item-title">${escapeHTML(item.title)}</span>
-          ${item.description ? `<span class="tuneout-item-desc">${escapeHTML(item.description)}</span>` : ''}
-        </a>
-      `).join('');
-    } else {
-      itemsEl.innerHTML = '<p class="tuneout-no-items">No items to show. Check your RSS feed settings.</p>';
+    for (const item of items || []) {
+      let url;
+      try {
+        url = new URL(item.link);
+      } catch {
+        continue;
+      }
+      if (!['https:', 'http:'].includes(url.protocol)) continue;
+      const link = document.createElement('a');
+      link.href = url.href;
+      link.className = 'tuneout-item';
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      addText(link, 'span', item.source, 'tuneout-item-source');
+      addText(link, 'span', item.title, 'tuneout-item-title');
+      if (item.description) addText(link, 'span', item.description, 'tuneout-item-desc');
+      itemsEl.appendChild(link);
     }
-
-    // Start timer
-    startTimer();
+    if (!itemsEl.childElementCount) {
+      addText(itemsEl, 'p', 'No headlines available. Please try again later.', 'tuneout-no-items');
+    }
   }
 
-  function showError(msg) {
-    const summaryEl = document.getElementById('tuneout-summary');
-    if (summaryEl) {
-      summaryEl.innerHTML = `<p class="tuneout-error">Error: ${escapeHTML(msg)}</p>`;
-    }
-  }
-
-  function showIntentConfirm(intent, site) {
-    const intentSection = document.querySelector('.tuneout-intent');
-    if (!intentSection) return;
-    const siteName = getSiteName(site);
-    intentSection.innerHTML = `
+  function showIntentConfirm(view, intent, site) {
+    const section = view.querySelector('.tuneout-intent');
+    section.innerHTML = `
       <div class="tuneout-intent-confirm">
-        <p>Your intention: <strong>${escapeHTML(intent)}</strong></p>
+        <p>Your intention: <strong></strong></p>
         <p>Go do that specific thing. Skip the feed. Come back here when you're done.</p>
-        <button class="tuneout-intent-go" onclick="document.getElementById('tuneout-overlay').remove(); document.body.style.overflow = '';">
-          Go to ${siteName} with intention
-        </button>
+        <button class="tuneout-intent-go">Go to ${getSiteName(site)} with intention</button>
       </div>
     `;
+    section.querySelector('strong').textContent = intent;
+    const go = section.querySelector('button');
+    go.addEventListener('click', closeOverlay);
+    go.focus();
   }
 
-  let timerInterval = null;
-  function startTimer() {
-    let seconds = 0;
-    const timerEl = document.getElementById('tuneout-timer');
-    if (!timerEl) return;
-    timerInterval = setInterval(() => {
-      seconds++;
-      timerEl.textContent = seconds;
-    }, 1000);
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
   }
-
-  function handleProceed() {
-    // Add friction: confirm dialog
-    const seconds = parseInt(document.getElementById('tuneout-timer')?.textContent || '0');
-    let msg = 'Open the algorithmic feed?';
-    if (seconds < 10) {
-      msg = "You've been here less than 10 seconds. The briefing above has everything important. Open the feed anyway?";
-    }
-    if (confirm(msg)) {
-      if (timerInterval) clearInterval(timerInterval);
-      const overlay = document.getElementById('tuneout-overlay');
-      if (overlay) overlay.remove();
-      document.body.style.overflow = '';
-    }
-  }
-
-  function escapeHTML(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
-  }
-
-  // Handle SPA navigation (Twitter/YouTube are SPAs)
-  let lastPath = location.pathname;
-  const observer = new MutationObserver(() => {
-    if (location.pathname !== lastPath) {
-      lastPath = location.pathname;
-      const newSite = detectSite();
-      if (newSite && !document.getElementById('tuneout-overlay')) {
-        chrome.runtime.sendMessage({ type: 'CHECK_ENABLED', site: newSite }, (resp) => {
-          if (chrome.runtime.lastError || !resp?.enabled) return;
-          replaceFeed(newSite);
-        });
-      } else if (!newSite) {
-        const overlay = document.getElementById('tuneout-overlay');
-        if (overlay) {
-          overlay.remove();
-          document.body.style.overflow = '';
-        }
-      }
-    }
-  });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
 })();

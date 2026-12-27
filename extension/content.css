@@ -1,5 +1,10 @@
 /* TuneOut — Feed Replacement Overlay */
 
+html.tuneout-open,
+html.tuneout-open body {
+  overflow: hidden !important;
+}
+
 #tuneout-overlay {
   position: fixed;
   top: 0;
