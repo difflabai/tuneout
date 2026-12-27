@@ -6,7 +6,7 @@ Algorithmic feeds are sophisticated prompt injection attacks on your brain. They
 
 You wouldn't browse the internet without a firewall. You shouldn't browse content without one either.
 
-**This is not an app.** It's an open-source guide to cognitive security — understanding how algorithmic manipulation works, why empathetic people are the most vulnerable, and what to do about it. It comes with a live website, practical tools, and an AI skill you can use to audit your own digital habits.
+**This is a browser extension and open-source guide to cognitive security.** The TuneOut extension intercepts algorithmic feeds on Twitter, Reddit, and YouTube, replacing them with clean RSS briefings and optional AI-generated summaries. Same trigger, better reward. It also comes with a live website and an AI skill to audit your digital habits.
 
 ### Why this works
 
@@ -43,7 +43,47 @@ This guide is hosted at **[difflabai.github.io/tuneout](https://difflabai.github
 
 ---
 
-## Installation
+## Install the Extension
+
+### Chrome 121 or later
+
+1. Clone this repo or download the `extension/` folder
+2. Open `chrome://extensions/` in Chrome
+3. Enable **Developer mode** (top right)
+4. Click **Load unpacked** and select the `extension/` folder
+5. Visit Twitter, Reddit, or YouTube — TuneOut replaces the feed automatically
+
+### Firefox 121 or later
+
+1. Open `about:debugging#/runtime/this-firefox`
+2. Click **Load Temporary Add-on**
+3. Select `extension/manifest.json`
+4. Allow access to the supported sites if Firefox prompts you. Temporary add-ons last until you restart Firefox.
+
+### Choose your feeds and summaries
+
+Use the TuneOut toolbar popup to turn interception on or off for X/Twitter, Reddit and YouTube. Opening a post or video directly leaves it visible. Navigating to the home feed in the same tab opens the briefing. Enter an intention or confirm **Show the feed anyway** to return to the feed.
+
+By default the extension fetches headlines directly from Hacker News, BBC World, NPR and Ars Technica. It stores settings and interception counts in the extension's local browser storage.
+
+AI summaries are optional. Choose a provider in the popup and enter its API key. The extension stores the key locally and sends the provider up to 15 RSS headlines, source names and descriptions per briefing. API usage may incur charges. Your intention stays in the tab. Clear the key to return to headlines only.
+
+### Run browser tests
+
+Use Node.js 22.4 or newer with npm. From the repository root, run
+
+```sh
+cd tests
+npm ci
+npx playwright install chromium firefox
+npm test
+```
+
+The tests install a temporary copy in fresh browser profiles and serve fixture pages, news and AI responses locally. They require no accounts or API keys.
+
+---
+
+## Other Ways to Use TuneOut
 
 ### Use the Website
 
@@ -112,6 +152,7 @@ Yes. The prompt examples in the guide work with any major LLM. The `.skill` file
 | File | What It Is |
 |------|-----------|
 | `README.md` | This guide (you're reading it) |
+| [`extension/`](extension/) | Browser extension — the core product |
 | [`index.html`](index.html) | The full interactive site — served by GitHub Pages |
 | [`tuneout.skill`](tuneout.skill) | Claude skill for personal digital attention auditing |
 
